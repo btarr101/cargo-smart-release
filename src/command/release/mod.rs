@@ -498,7 +498,37 @@ fn assure_working_tree_is_unchanged(options: Options) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn assure_release_tags_do_not_exist(ctx: &Context, options: &Options, crates: &[Dependency<'_>]) -> anyhow::Result<()> {
+    if options.skip_tag {
+        return Ok(());
+    }
+
+    let mut conflicts = Vec::new();
+    for (publishee, new_version) in crates.iter().filter_map(try_to_published_crate_and_new_version) {
+        let tag_name = tag_name(publishee, new_version, &ctx.base.repo);
+        if ctx
+            .base
+            .repo
+            .try_find_reference(format!("refs/tags/{tag_name}").as_str())?
+            .is_some()
+        {
+            conflicts.push(format!("'{}' v{new_version} (tag '{tag_name}')", publishee.name));
+        }
+    }
+
+    if !conflicts.is_empty() {
+        bail!(
+            "Cannot release because the release tag already exists for: {}. Bump the version in Cargo.toml before releasing.",
+            conflicts.join(", ")
+        );
+    }
+
+    Ok(())
+}
+
 fn perform_release(ctx: &Context, options: Options, crates: &[Dependency<'_>]) -> anyhow::Result<()> {
+    assure_release_tags_do_not_exist(ctx, &options, crates)?;
+
     let manifest::Outcome {
         commit_id,
         section_by_package: release_section_by_publishee,
