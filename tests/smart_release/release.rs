@@ -320,6 +320,53 @@ fn unreachable_tag_aliases_preserve_reachable_release_boundaries() -> gix_testto
 }
 
 #[test]
+fn existing_release_tag_is_rejected_in_dry_run_and_execute() -> gix_testtools::Result {
+    let dir = fixture()?;
+    let root = dir.path();
+    git(root, "tag release-test/v0.8.0")?;
+    write(root, "release/src/lib.rs", "pub fn changed() {}\n")?;
+    git(root, "commit -am 'fix: change the library'")?;
+    let head = git(root, "rev-parse HEAD")?;
+    let manifest = fs::read_to_string(root.join("release/Cargo.toml"))?;
+
+    for args in [vec![], vec!["--execute"]] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-smart-release"));
+        let output = gix_testtools::configure_git_environment(&mut cmd, root)
+            .current_dir(root.join("release"))
+            .env("CARGO_HOME", root.join("cargo-home"))
+            .env("CARGO_NET_OFFLINE", "true")
+            .args([
+                "smart-release",
+                "release-test",
+                "--no-publish",
+                "--no-push",
+                "--no-changelog-github-release",
+                "--no-changelog-preview",
+                "--no-bump-on-demand",
+                "--bump",
+                "keep",
+                "--bump-dependencies",
+                "keep",
+            ])
+            .args(&args)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("'release-test' v0.8.0 (tag 'release-test/v0.8.0')"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Bump the version in Cargo.toml before releasing"),
+            "{stderr}"
+        );
+        assert_eq!(git(root, "rev-parse HEAD")?, head);
+        assert_eq!(fs::read_to_string(root.join("release/Cargo.toml"))?, manifest);
+    }
+    Ok(())
+}
+
+#[test]
 fn detached_head_supports_dry_runs_but_cannot_push_a_release() -> gix_testtools::Result {
     let dir = fixture()?;
     let root = dir.path();
